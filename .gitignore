@@ -1,0 +1,13 @@
+*.o
+*.obj
+*.a
+*.exe
+bin/
+out/
+*.out
+.vscode/
+.idea/
+# Only vendor macOS raylib binaries (this is a mac host)
+vendor/raylib/linux*/
+vendor/raylib/windows*/
+vendor/raylib/wasm*/
