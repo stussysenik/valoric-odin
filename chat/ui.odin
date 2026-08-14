@@ -196,7 +196,7 @@ draw_session :: proc(s: ^Session, screen_w, screen_h: i32, t: f64) {
 
 	// Cursor blink
 	cursor_t := i32(t * 2)
-	if s.input_active && cursor_t % 2 == 0 {
+	if session_accepts_input(s) && cursor_t % 2 == 0 {
 		// Approximate cursor position
 		if s.cursor > 0 && s.cursor <= len(input_txt) {
 			prefix := input_txt[:s.cursor]
@@ -212,7 +212,7 @@ draw_session :: proc(s: ^Session, screen_w, screen_h: i32, t: f64) {
 	btn_y := input_y
 	btn_w := f32(52)
 	btn_h := f32(INPUT_HEIGHT)
-	if !s.sending {
+	if !session_is_busy(s) {
 		draw_rounded(btn_x, btn_y, btn_w, btn_h, INPUT_RADIUS, Color_Accent)
 		rl.DrawText("Send", i32(btn_x) + 8, i32(btn_y) + (i32(INPUT_HEIGHT) - FONT_SIZE)/2, FONT_SIZE, Color_Text)
 	} else {

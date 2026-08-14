@@ -1,5 +1,7 @@
 package kernel
 
+import "core:strings"
+
 // Reversible operations. `coalesce` groups the event log into named ops,
 // `apply_op` mutates state by a forward patch, and `invert` produces the undo.
 
@@ -54,7 +56,7 @@ op_to_json_for_hashing :: proc(op: ^Op) -> Json {
 op_hash :: proc(op: ^Op) -> string {
 	j := op_to_json_for_hashing(op)
 	j.object["id"] = string_json("")
-	return sha256([]u8(serialize(j)))
+	return sha256(transmute([]u8)serialize(j))
 }
 
 // Parse a path→fields patch (values are Int or Null) out of a Json object.
@@ -66,9 +68,10 @@ parse_patch_map :: proc(val: Json) -> (map[string]map[string]OptI64, string) {
 		path_fields := make(map[string]OptI64)
 		for k, v in fields_val.object {
 			switch v.tag {
-			case .Int:  path_fields[k] = opt_value(v.integer)
-			case .Null: path_fields[k] = opt_none()
-			case:       return nil, "Expected field value to be integer or null"
+			case .Int:    path_fields[k] = opt_value(v.integer)
+			case .Null:   path_fields[k] = opt_none()
+			case .Bool, .String, .Array, .Object:
+				return nil, "Expected field value to be integer or null"
 			}
 		}
 		res[path] = path_fields
@@ -126,7 +129,7 @@ clone_patch :: proc(p: map[string]map[string]OptI64) -> map[string]map[string]Op
 invert_op :: proc(op: ^Op) -> Op {
 	inv := Op{
 		id   = "",
-		name = "undo:" + op.name,
+		name = strings.concatenate([]string{"undo:", op.name}),
 		fwd  = clone_patch(op.inv),
 		inv  = clone_patch(op.fwd),
 		from = op.from,
@@ -222,9 +225,9 @@ coalesce :: proc(events: []Event) -> [dynamic]Op {
 
 		name: string
 		switch first.kind {
-		case .MarkOpen, .MarkClose: name = "gesture:" + first.payload.path
-		case .Set:                  name = "set:" + first.payload.path
-		case .Remove:               name = "remove:" + first.payload.path
+		case .MarkOpen, .MarkClose: name = strings.concatenate([]string{"gesture:", first.payload.path})
+		case .Set:                  name = strings.concatenate([]string{"set:", first.payload.path})
+		case .Remove:               name = strings.concatenate([]string{"remove:", first.payload.path})
 		}
 
 		// Collect every field this group touches (path → set of field keys).

@@ -67,13 +67,12 @@ main :: proc() {
 		handle_input(&session, &renderer, dt)
 
 		// Update streaming
-		if session.sending && session.stream_active {
+		if c.session_is_busy(&session) {
 			token, got := c.mock_stream_poll(&mock, f64(dt))
 			if got {
 				c.session_stream_token(&session, token)
 			} else if c.mock_stream_done(&mock) {
 				c.session_end_stream(&session)
-				session.sending = false
 			}
 		}
 
@@ -104,7 +103,7 @@ handle_input :: proc(s: ^c.Session, r: ^r.Renderer, dt: f32) {
 	// Handle special keys
 	key: rl.KeyboardKey = rl.KeyboardKey(r.get_key(r))
 	if key == .ENTER {
-		if !s.sending {
+		if !c.session_is_busy(s) {
 			t := u64(r.get_time(r) * 1000)
 			c.session_submit(s, t)
 			mock_tokens := []string{
@@ -148,7 +147,7 @@ handle_input :: proc(s: ^c.Session, r: ^r.Renderer, dt: f32) {
 			// Check if in send button area
 			btn_x := f32(SCREEN_W - 24 - 52 - 8)
 			if f32(mx) > btn_x && f32(mx) < btn_x + 52 {
-				if !s.sending {
+				if !c.session_is_busy(s) {
 					t := u64(r.get_time(r) * 1000)
 					c.session_submit(s, t)
 				}

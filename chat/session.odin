@@ -2,6 +2,7 @@ package chat
 
 import "core:fmt"
 import "core:strings"
+import k "vo:kernel"
 
 // Chat session state. The conversation the user is having.
 Session :: struct {
@@ -10,14 +11,13 @@ Session :: struct {
 	input:          string,
 	cursor:         int, // byte offset into input
 	stream_target:  int, // index of message being streamed into, or -1
-	stream_active:  bool,
+	state:          Session_State,
 	stream_tick:    f64, // last frame time for animation
-	input_active:   bool,
 	scroll:         f32, // scroll offset in pixels
 	max_scroll:     f32,
 	total_height:   f32,
-	sending:        bool, // request in flight
 	provider:       Provider,
+	kernel_log:     k.Log, // append-only audit log; fold is source of truth
 }
 
 PROMPT_MAX :: 4096
@@ -29,14 +29,13 @@ session_init :: proc(s: ^Session, provider: Provider) {
 	s.input = ""
 	s.cursor = 0
 	s.stream_target = -1
-	s.stream_active = false
+	s.state = .Idle
 	s.stream_tick = 0
-	s.input_active = true
 	s.scroll = 0
 	s.max_scroll = 0
 	s.total_height = 0
-	s.sending = false
 	s.provider = provider
+	k.log_init(&s.kernel_log)
 }
 
 session_destroy :: proc(s: ^Session) {
@@ -51,38 +50,46 @@ session_add :: proc(s: ^Session, role: Role, text: string, t: u64) {
 	append(&s.messages, m)
 }
 
-// Begin streaming into a new golem message
-session_begin_stream :: proc(s: ^Session, t: u64) {
+// Begin streaming into a new golem message. Transitions Composing -> Awaiting.
+session_begin_stream :: proc(s: ^Session, t: u64) -> bool {
+	if !attempt_transition(s, .Awaiting) { return false }
 	m := message_init(s.next_id, .Golem, t)
 	m.streaming = true
 	s.next_id += 1
 	append(&s.messages, m)
 	s.stream_target = len(s.messages) - 1
-	s.stream_active = true
+	return true
 }
 
-// Append a token to the streaming message
+// Append a token to the streaming message. The first token transitions
+// Awaiting -> Streaming; the message is the source of truth for content and
+// the kernel log is the audit trail.
 session_stream_token :: proc(s: ^Session, token: string) {
 	if s.stream_target < 0 || s.stream_target >= len(s.messages) { return }
+	if s.state == .Awaiting {
+		attempt_transition(s, .Streaming)
+	}
 	message_append(&s.messages[s.stream_target], token)
 }
 
-// End streaming
+// End streaming. Transitions Streaming -> Idle and clears the target.
 session_end_stream :: proc(s: ^Session) {
 	if s.stream_target >= 0 && s.stream_target < len(s.messages) {
 		s.messages[s.stream_target].streaming = false
 	}
-	s.stream_active = false
 	s.stream_target = -1
+	attempt_transition(s, .Idle)
 }
 
-// Submit the current input
+// Submit the current input. Records the human message and clears the input,
+// but stays in .Composing — the Composing -> Awaiting transition is owned by
+// session_begin_stream (the moment the golem bubble is allocated). Keeping
+// the transition in one place makes the machine's edge ownership obvious.
 session_submit :: proc(s: ^Session, t: u64) -> bool {
 	if len(s.input) == 0 { return false }
 	session_add(s, .Human, s.input, t)
 	s.input = ""
 	s.cursor = 0
-	s.sending = true
 	return true
 }
 
