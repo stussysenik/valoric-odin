@@ -82,7 +82,15 @@ _submit_active :: proc(room: ^c.Room, r: ^r.Renderer) {
 	if len(s.input) == 0 { return }
 	t := u64(r.get_time(r) * 1000)
 	c.session_submit(s, t)
-	c.stream_open_mock(&s.stream, _reply_tokens)
+
+	// The transport seam: real SSE-over-TCP for a configured provider, the
+	// offline mock for the local demo. The session, state machine, and room
+	// are identical either way — only the bytes' origin differs.
+	if s.provider.api_key != "" || (s.provider.host != "127.0.0.1" && s.provider.host != "localhost") {
+		c.stream_open_net(&s.stream, s.provider, s.messages[:])
+	} else {
+		c.stream_open_mock(&s.stream, _reply_tokens)
+	}
 	c.session_begin_stream(s, t + 1)
 }
 
