@@ -92,6 +92,33 @@ test_drain_one_advances :: proc(t: ^testing.T) {
 	expect_i(t, "accum drained", len(ns.accum), 0)
 }
 
+// End-to-end: a real server response is HTTP headers (\r\n block) THEN the SSE
+// stream. The header block is the first blank-delimited event and must be
+// skipped (event_token returns "") so the real tokens come through. This is the
+// path a live provider actually sends — verifying it closes the loop between
+// "test strings" and "the wire".
+@(test)
+test_drain_one_http_headers :: proc(t: ^testing.T) {
+	log.info("== drain_one: HTTP header block skipped, tokens follow ==")
+	ns := new(NetStream)
+	defer delete(ns.accum)
+
+	// Realistic server byte stream: status line + headers + blank line, then two
+	// SSE data events. Note \r\n line endings in the header block.
+	header := "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n"
+	first  := `data: {"choices":[{"delta":{"content":"Hi"}}]}`
+	second := `data: {"choices":[{"delta":{"content":"Bye"}}]}`
+	combined := strings.concatenate([]string{header, first, "\n\n", second, "\n\n"})
+	for i in 0..<len(combined) {
+		append(&ns.accum, combined[i])
+	}
+
+	got1, got2 := drain_one(ns), drain_one(ns)
+	expect_str(t, "first token (past headers)", got1, "Hi")
+	expect_str(t, "second token", got2, "Bye")
+	expect_i(t, "accum drained", len(ns.accum), 0)
+}
+
 // drain_one returns "" until a full event (blank-line delimiter) has arrived,
 // so a partial read does not emit a spurious token.
 @(test)
