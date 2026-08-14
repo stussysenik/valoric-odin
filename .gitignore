@@ -11,3 +11,4 @@ out/
 vendor/raylib/linux*/
 vendor/raylib/windows*/
 vendor/raylib/wasm*/
+.vercel

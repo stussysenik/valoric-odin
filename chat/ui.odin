@@ -104,6 +104,18 @@ draw_session :: proc(s: ^Session, screen_w, screen_h: i32, t: f64) {
 		rl.DrawText(to_cstring(label), screen_w - mw - CHAT_PADDING, (HEADER_H - FONT_SIZE)/2, FONT_SIZE, Color_TextDim)
 	}
 
+	// Kernel-derived counters, centered. These come from fold(kernel_log), not
+	// from the messages array — the header is proof the kernel is the source of
+	// truth for these numbers, not decorative.
+	{
+		stats := strings.concatenate([]string{
+			"human: ", fmt_d(int(session_human_count(s))),
+			"  ·  golem: ", fmt_d(int(session_golem_tokens(s))),
+		})
+		sw := rl.MeasureText(to_cstring(stats), FONT_SIZE)
+		rl.DrawText(to_cstring(stats), (screen_w - sw)/2, (HEADER_H - FONT_SIZE)/2, FONT_SIZE, Color_TextDim)
+	}
+
 	// Chat area
 	chat_y := f32(HEADER_H)
 	chat_h := h - f32(HEADER_H) - f32(INPUT_HEIGHT) - 2*FOOTER_H - 16
