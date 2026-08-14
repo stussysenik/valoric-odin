@@ -2,7 +2,6 @@ package main
 
 import "core:fmt"
 import "core:os"
-import "core:time"
 import rl "rl:raylib"
 import r "vo:render"
 import c "vo:chat"
@@ -12,115 +11,107 @@ SCREEN_W :: 960
 SCREEN_H :: 640
 
 main :: proc() {
-	// Initialize the renderer
 	renderer, ok := r.create_renderer(r.Target.Native)
 	if !ok {
 		fmt.println("Failed to create renderer")
 		os.exit(1)
 	}
-
-	// Initialize window
-	if !renderer.init(&renderer, SCREEN_W, SCREEN_H, "Valoric · Odin MVP") {
+	if !renderer.init(&renderer, SCREEN_W, SCREEN_H, "Valoric · Odin") {
 		fmt.println("Failed to initialize window")
 		os.exit(1)
 	}
 	defer renderer.destroy(&renderer)
 
-	// Initialize chat session
-	session: c.Session
+	// The Room owns all chat sessions and the app-level lifecycle state.
 	provider := c.provider_local("127.0.0.1", 4640, "/v0/golem")
-	c.session_init(&session, provider)
-	defer c.session_destroy(&session)
+	room: c.Room
+	c.room_init(&room, provider)
+	defer c.room_destroy(&room)
 
-	// Add welcome message
-	c.session_add(&session, .System, "Welcome to Valoric Odin. Ask me anything.", 0)
-
-	// Mock response tokens for demonstration
-	mock_tokens := []string{
-		"Hello! ", "I'm ", "the ", "Valoric ", "AI ", "assistant. ",
-		"I ", "can ", "help ", "you ", "build ", "applications, ",
-		"answer ", "questions, ", "and ", "assist ", "with ", "coding.\n\n",
-		"The ", "system ", "is ", "built ", "with:\n",
-		"• ", "Odin ", "kernel ", "(event ", "log "+ " "+ "fold)\n",
-		"• ", "Raylib ", "rendering ", "(Metal ", "on ", "macOS)\n",
-		"• ", "WebGPU "+ " "+ "& ", "WASM ", "targets ", "(stub)\n",
-		"• ", "Streaming ", "SSE ", "chat\n\n",
-		"Type ", "below ", "to ", "begin.",
+	// Welcome message in the first session.
+	{
+		s := c.room_active(&room)
+		c.session_add(s, .System, "Welcome to Valoric. Enter: send · T: new chat · 1-9: switch · W: close · Tab: cycle.", 0)
 	}
 
-	mock: c.MockStream
-	c.mock_stream_init(&mock, mock_tokens)
-
-	// Main loop
-	prev_time := renderer.get_time(&renderer)
-	accum_time: f64 = 0
-
+	// Main loop.
 	for !renderer.should_close(&renderer) {
 		dt := renderer.get_dt(&renderer)
 		t := renderer.get_time(&renderer)
-		accum_time += f64(dt)
-
-		// Poll events
 		renderer.poll_events(&renderer)
 
-		// Handle input
-		handle_input(&session, &renderer, dt)
+		handle_input(&room, &renderer)
 
-		// Update streaming
-		if c.session_is_busy(&session) {
-			token, got := c.mock_stream_poll(&mock, f64(dt))
-			if got {
-				c.session_stream_token(&session, token)
-			} else if c.mock_stream_done(&mock) {
-				c.session_end_stream(&session)
-			}
-		}
+		// Advance every session's stream (active + background) by dt.
+		c.room_tick(&room, f64(dt))
 
-		// Scroll with mouse wheel
 		w := renderer.wheel(&renderer)
 		if w != 0 {
-			session.scroll -= w * 30
-			if session.scroll < 0 { session.scroll = 0 }
+			s := c.room_active(&room)
+			s.scroll -= w * 30
+			if s.scroll < 0 { s.scroll = 0 }
 		}
 
-		// Begin drawing
 		rl.BeginDrawing()
-
-		// Draw the chat UI
-		c.draw_session(&session, SCREEN_W, SCREEN_H, t)
-
-		// Present
+		c.draw_room(&room, SCREEN_W, SCREEN_H, f64(t))
 		renderer.present(&renderer)
 	}
 }
 
-// Handle keyboard and mouse input
-handle_input :: proc(s: ^c.Session, r: ^r.Renderer, dt: f32) {
-	// Text input - simplified for MVP
-	// TODO: Add proper text input with rune-to-string conversion
+// Demo reply tokens. A real transport (net/) would replace these with
+// streamed bytes from the provider. Package-level so the slice backing lives
+// in static storage, not the stack frame of a call.
+_reply_tokens := []string{
+	"That's ", "a ", "great ", "question! ", "Let ", "me ", "think ",
+	"about ", "this...\n\n", "Based ", "on ", "what ", "you've ", "asked, ",
+	"I'd ", "suggest ", "exploring ", "the ", "Valoric ", "documentation ",
+	"for ", "more ", "details.\n\n",
+	"The ", "system ", "architecture ", "is ", "built ", "around:\n",
+	"1. ", "An ", "append-only ", "event ", "log\n",
+	"2. ", "A ", "pure ", "fold ", "function\n",
+	"3. ", "Reversible ", "operations\n",
+	"4. ", "Multiple ", "rendering ", "targets\n",
+}
+
+// Submit the active session's input and open a (mock) reply stream. Each
+// session owns its stream, so this is safe to call while other sessions are
+// still streaming.
+_submit_active :: proc(room: ^c.Room, r: ^r.Renderer) {
+	s := c.room_active(room)
+	if c.session_is_busy(s) { return }
+	if len(s.input) == 0 { return }
+	t := u64(r.get_time(r) * 1000)
+	c.session_submit(s, t)
+	c.stream_open_mock(&s.stream, _reply_tokens)
+	c.session_begin_stream(s, t + 1)
+}
+
+// Handle keyboard and mouse input against the Room.
+handle_input :: proc(room: ^c.Room, r: ^r.Renderer) {
+	// Text input - simplified for MVP (rune-to-string pending).
 	_ = r.get_char(r)
 
-	// Handle special keys
 	key: rl.KeyboardKey = rl.KeyboardKey(r.get_key(r))
+
+	// Session management keys (work regardless of per-session state).
+	// if-chains, not a switch: we match a few keys and ignore the rest.
+	if key == .T {
+		// Spawn a new chat (new agent conversation).
+		c.room_spawn(room, c.room_active(room).provider)
+	} else if key == .TAB {
+		c.room_next(room)
+	} else if key == .W {
+		c.room_close(room, room.active)
+	} else if key >= .ONE && key <= .NINE {
+		idx := int(key) - int(rl.KeyboardKey.ONE)
+		c.room_switch(room, idx)
+	}
+
+	// Per-session input keys operate on the active session.
+	s := c.room_active(room)
+
 	if key == .ENTER {
-		if !c.session_is_busy(s) {
-			t := u64(r.get_time(r) * 1000)
-			c.session_submit(s, t)
-			mock_tokens := []string{
-				"That's ", "a ", "great ", "question! ", "Let ", "me ", "think ",
-				"about ", "this...\n\n", "Based ", "on ", "what ", "you've ", "asked, ",
-				"I'd ", "suggest ", "exploring ", "the ", "Valoric ", "documentation ",
-				"for ", "more ", "details.\n\n",
-				"The ", "system ", "architecture ", "is ", "built ", "around:\n",
-				"1. ", "An ", "append-only ", "event ", "log\n",
-				"2. ", "A ", "pure ", "fold ", "function\n",
-				"3. ", "Reversible ", "operations\n",
-				"4. ", "Multiple ", "rendering ", "targets\n",
-			}
-			mock: c.MockStream
-			c.mock_stream_init(&mock, mock_tokens)
-			c.session_begin_stream(s, t + 1)
-		}
+		_submit_active(room, r)
 	} else if key == .BACKSPACE {
 		c.input_backspace(s)
 	} else if key == .DELETE {
@@ -138,19 +129,14 @@ handle_input :: proc(s: ^c.Session, r: ^r.Renderer, dt: f32) {
 		s.cursor = 0
 	}
 
-	// Mouse click on send button (simplified - just check for clicks)
+	// Mouse click on the send button.
 	if r.mouse_down(r) {
 		mx, my := r.mouse_pos(r)
-		// Check if click is in input area
 		input_y := f32(SCREEN_H - 40 - 8 - 8)
 		if f32(my) > input_y && f32(my) < input_y + 40 {
-			// Check if in send button area
 			btn_x := f32(SCREEN_W - 24 - 52 - 8)
 			if f32(mx) > btn_x && f32(mx) < btn_x + 52 {
-				if !c.session_is_busy(s) {
-					t := u64(r.get_time(r) * 1000)
-					c.session_submit(s, t)
-				}
+				_submit_active(room, r)
 			}
 		}
 	}

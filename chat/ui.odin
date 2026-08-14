@@ -261,3 +261,62 @@ fmt_d :: proc(n: int) -> string {
 	}
 	return string(buf[pos:])
 }
+
+// ---- Room rendering --------------------------------------------------------
+
+TAB_BAR_H :: 48   // matches HEADER_H: the tab bar replaces the header
+TAB_PAD_X :: 12
+TAB_GAP :: 4
+
+// Draw the whole room: session tab bar over the active chat, plus overlays for
+// the app-level state (error banner, background-activity indicator).
+draw_room :: proc(room: ^Room, screen_w, screen_h: i32, t: f64) {
+	if room.app_state == .Error {
+		rl.ClearBackground(Color_Bg)
+		msg := room.err_msg
+		if msg == "" { msg = "An error occurred." }
+		tw := rl.MeasureText(to_cstring(msg), FONT_SIZE)
+		rl.DrawText(to_cstring(msg), (screen_w - tw)/2, screen_h/2, FONT_SIZE, Color_Text)
+		hint := "Press T to open a new chat."
+		hw := rl.MeasureText(to_cstring(hint), FONT_SIZE)
+		rl.DrawText(to_cstring(hint), (screen_w - hw)/2, screen_h/2 + 28, FONT_SIZE, Color_TextDim)
+		return
+	}
+
+	draw_session(room_active(room), screen_w, screen_h, t)
+
+	// Tab bar replaces the header (same height), drawn on top.
+	rl.DrawRectangle(0, 0, screen_w, TAB_BAR_H, Color_Surface)
+	rl.DrawRectangle(0, TAB_BAR_H - 1, screen_w, 1, Color_InputBorder)
+
+	tx := i32(TAB_PAD_X)
+	for i in 0..<len(room.sessions) {
+		s := &room.sessions[i]
+		label := tab_label(s, i)
+		lw := rl.MeasureText(to_cstring(label), FONT_SIZE)
+		tw := lw + 2*TAB_PAD_X
+		if i == room.active {
+			draw_rounded(f32(tx), 4, f32(tw), f32(TAB_BAR_H - 8), 6, Color_Bg)
+		}
+		tc := i == room.active ? Color_Text : Color_TextDim
+		rl.DrawText(to_cstring(label), tx + TAB_PAD_X, (TAB_BAR_H - FONT_SIZE)/2, FONT_SIZE, tc)
+		tx += tw + TAB_GAP
+	}
+
+	// Background-activity indicator: a pulsing dot if any non-active session
+	// is busy (streaming in the background).
+	if room_any_busy_except(room, room.active) {
+		phase := i32(t * 3) % 2
+		dot := phase == 0 ? "●" : "● ●"
+		rl.DrawText(to_cstring(dot), screen_w - 56, (TAB_BAR_H - FONT_SIZE)/2, FONT_SIZE, Color_Accent)
+	}
+}
+
+// Tab label: "1" plus a busy marker when that session is streaming.
+tab_label :: proc(s: ^Session, index: int) -> string {
+	n := fmt_d(index + 1)
+	if session_is_busy(s) {
+		return strings.concatenate([]string{n, " …"})
+	}
+	return n
+}

@@ -6,12 +6,14 @@ import k "vo:kernel"
 
 // Chat session state. The conversation the user is having.
 Session :: struct {
+	id:             u64, // stable session id, assigned by the Room
 	messages:       [dynamic]Message,
 	next_id:        u64,
 	input:          string,
 	cursor:         int, // byte offset into input
 	stream_target:  int, // index of message being streamed into, or -1
 	state:          Session_State,
+	stream:         Stream, // transport: mock now, real SSE via net/ later
 	stream_tick:    f64, // last frame time for animation
 	scroll:         f32, // scroll offset in pixels
 	max_scroll:     f32,
@@ -30,6 +32,7 @@ session_init :: proc(s: ^Session, provider: Provider) {
 	s.cursor = 0
 	s.stream_target = -1
 	s.state = .Idle
+	stream_none(&s.stream)
 	s.stream_tick = 0
 	s.scroll = 0
 	s.max_scroll = 0
@@ -39,6 +42,7 @@ session_init :: proc(s: ^Session, provider: Provider) {
 }
 
 session_destroy :: proc(s: ^Session) {
+	s.stream.close(s.stream.data)
 	delete(s.messages)
 }
 
