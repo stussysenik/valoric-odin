@@ -125,10 +125,14 @@ th_update :: proc(th: ^Transcript_Hash, data: []byte) {
 	sha2.update(&th.inner, data)
 }
 
-// th_sum returns the current transcript hash.
+// th_sum returns the current transcript hash WITHOUT consuming the context.
+// The transcript is a rolling hash: it is sampled repeatedly (for traffic-key
+// derivation, CertificateVerify, Finished) while still being extended. We must
+// therefore finalize a CLONE — sha2.final otherwise resets the context, which
+// would wipe every byte accepted so far and corrupt all later samples.
 th_sum :: proc(th: ^Transcript_Hash) -> []byte {
 	h := make([]byte, hash.DIGEST_SIZES[.SHA256])
-	sha2.final(&th.inner, h)
+	sha2.final(&th.inner, h, true)
 	return h
 }
 
